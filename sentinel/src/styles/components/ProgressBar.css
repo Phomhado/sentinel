@@ -1,13 +1,10 @@
 .progress-bar {
+  display: block;
+  appearance: none;
   width: 100%;
-  height: 10px;
-  border-radius: 999px;
-  background: rgba(148, 163, 184, 0.2);
-  overflow: hidden;
+  height: 5px;
+  border: 0;
+  margin-bottom: 8px;
 }
-
-.progress-bar__fill {
-  height: 100%;
-  border-radius: inherit;
-  transition: width 0.5s ease-in-out;
-}
+.progress-bar::-webkit-progress-bar { background: #2b3b47; border-radius: 8px; }
+.progress-bar::-webkit-progress-value { background: #61e5c3; border-radius: 8px; }

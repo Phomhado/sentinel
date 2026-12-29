@@ -1,0 +1,86 @@
+name: Sentinel for Windows
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-2025
+    timeout-minutes: 35
+    defaults:
+      run:
+        working-directory: sentinel
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: sentinel/package-lock.json
+      - name: Install Rust
+        run: |
+          rustup toolchain install 1.95.0 --profile minimal --component rustfmt
+          rustup override set 1.95.0
+      - run: npm ci
+      - run: npm test
+      - run: cargo fmt --manifest-path src-tauri/Cargo.toml -- --check
+      - run: cargo test --locked --manifest-path src-tauri/Cargo.toml
+      - name: Verify release version
+        shell: pwsh
+        run: |
+          $package = Get-Content package.json -Raw | ConvertFrom-Json
+          $lock = Get-Content package-lock.json -Raw | ConvertFrom-Json -AsHashtable
+          $tauri = Get-Content src-tauri/tauri.conf.json -Raw | ConvertFrom-Json
+          $metadata = cargo metadata --locked --no-deps --format-version 1 --manifest-path src-tauri/Cargo.toml | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0) { throw 'Could not read Cargo metadata.' }
+          $rust = $metadata.packages | Where-Object name -eq 'sentinel'
+          if (@($lock.version, $lock.packages[""].version, $tauri.version, $rust.version).Where({ $_ -ne $package.version })) {
+            throw 'The npm, Cargo and Tauri versions must match.'
+          }
+          if ($env:GITHUB_REF_TYPE -eq 'tag' -and $env:GITHUB_REF_NAME -ne "v$($package.version)") {
+            throw "The tag must match v$($package.version)."
+          }
+      - run: npm run tauri -- build --bundles nsis -- --locked
+      - name: Install, launch and uninstall
+        shell: pwsh
+        run: |
+          $installers = @(Get-ChildItem src-tauri/target/release/bundle/nsis/*-setup.exe)
+          if ($installers.Count -ne 1) { throw 'Expected one NSIS installer.' }
+          ./scripts/test-installer.ps1 -Installer $installers[0].FullName
+          $hash = (Get-FileHash -LiteralPath $installers[0].FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$hash  $($installers[0].Name)" | Set-Content -Encoding ascii "$($installers[0].FullName).sha256"
+      - uses: actions/upload-artifact@v6
+        with:
+          name: sentinel-windows-x64
+          path: sentinel/src-tauri/target/release/bundle/nsis/*-setup.exe*
+          if-no-files-found: error
+
+  draft-release:
+    if: github.ref_type == 'tag'
+    needs: windows
+    runs-on: windows-2025
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/download-artifact@v7
+        with:
+          name: sentinel-windows-x64
+          path: release
+      - name: Prepare GitHub release draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: pwsh
+        run: |
+          $assets = @(Get-ChildItem release -File | ForEach-Object FullName)
+          $notesPath = ".github/release-notes/$env:GITHUB_REF_NAME.md"
+          $notes = if (Test-Path -LiteralPath $notesPath) { @('--notes-file', $notesPath) } else { @('--generate-notes') }
+          gh release create $env:GITHUB_REF_NAME @assets @notes --repo $env:GITHUB_REPOSITORY --verify-tag --draft --title "Sentinel $env:GITHUB_REF_NAME"
+          if ($LASTEXITCODE -ne 0) { throw 'Could not create release draft.' }

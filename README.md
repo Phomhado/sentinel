@@ -1,122 +1,60 @@
 # Sentinel
 
-A lightweight cross-platform desktop system monitor built with Rust and Tauri. Tracks CPU, memory, and disk usage in real time and lets you inspect and terminate the top active processes on your machine.
+Sentinel is a desktop system monitor for Windows 10 and 11, x64. It shows CPU, memory, free space on the Windows system volume, network activity and running processes.
 
-> Status: functional, in active development. New features planned.
+## Install on Windows
 
----
+1. Open [GitHub Releases](https://github.com/Phomhado/sentinel/releases) and download the Windows x64 file ending in `-setup.exe`.
+2. Run the installer and open **Sentinel** from the Start menu. The installer uses the current Windows account. If needed, it downloads Microsoft's WebView2 runtime.
+3. To remove Sentinel, open **Settings → Apps → Installed apps**, select **Sentinel**, and choose **Uninstall**.
 
-## Features
+End users only need Windows and the installer. Releases include a `.sha256` file alongside the executable. PowerShell can calculate the downloaded file's checksum with `Get-FileHash .\Sentinel_0.1.0_x64-setup.exe`. Unsigned builds may trigger Windows SmartScreen. The build workflow currently has no signing certificate configured.
 
-- Real-time CPU, memory, and disk usage with per-second updates
-- Top 10 processes sorted by CPU usage, with PID, memory, and CPU metrics
-- Process termination with confirmation dialog
-- System uptime tracking
-- CPU usage history (last 60 seconds) for trend visualization
-- Responsive UI with mobile-friendly layout
+## Using Sentinel
 
----
+- **CPU** shows total utilization across logical processors. It needs two samples. Windows Task Manager can show a different value because it uses a different sampling window and may account for CPU frequency.
+- **Memory** is total physical memory minus the memory Windows reports as available.
+- **System disk** is capacity minus free space on the volume in `SystemDrive`. It updates at most once every five seconds.
+- **Network** totals receive and transmit bytes per second across the interfaces returned by sysinfo. It needs two samples. Windows may exclude disconnected or software interfaces from those counters.
+- **Processes** supports a case-insensitive name or PID search and sortable columns. **End** force-closes the selected process after confirmation. Windows can deny access to protected processes. Sentinel also blocks termination of its own main process.
+- **Refresh interval** offers 1, 2, 5 and 10 seconds, defaults to 2 seconds and is saved for the current user.
 
-## Tech Stack
+## Build and test
 
-**Backend (Rust)**
-- [Tauri 2](https://v2.tauri.app/) — desktop application framework
-- [sysinfo](https://crates.io/crates/sysinfo) — cross-platform system information
-- [serde](https://crates.io/crates/serde) — serialization between Rust and the frontend
+Install Node.js 22.12 or newer, Rust 1.95 or newer, MSVC C++ Build Tools and the Windows SDK. See the [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/) for the Windows setup.
 
-**Frontend**
-- React 19 + TypeScript
-- Vite 7
-- Custom CSS with design tokens (no UI library)
+From the repository root:
 
----
-
-## Architecture
-
-Sentinel uses Tauri's command-based IPC to bridge Rust and the React frontend.
-
-- The Rust backend holds a shared `System` instance inside a `Mutex`, managed through Tauri's state container. This avoids reinitializing system probes on every call.
-- A `VecDeque` stores the last 60 CPU samples for history tracking, providing O(1) push and pop operations.
-- The frontend invokes two commands every second (`get_stats` and `get_processes`) in parallel via `Promise.all`, then updates React state. The polling interval is cleaned up on unmount.
-- Process termination is exposed as a separate command (`kill_process`) that returns a `Result<String, String>`, surfacing permission errors to the UI.
-
-```
-┌─────────────────────┐         invoke()         ┌──────────────────────┐
-│   React Frontend    │  ──────────────────────> │    Rust Backend      │
-│  (Dashboard, lists) │                          │  (Tauri commands)    │
-│                     │  <──────────────────────  │  - get_stats         │
-│  Polls every 1s     │      JSON via serde       │  - get_processes     │
-└─────────────────────┘                          │  - kill_process      │
-                                                  └──────────────────────┘
-                                                            │
-                                                            ▼
-                                                  ┌──────────────────────┐
-                                                  │  sysinfo crate       │
-                                                  │  (CPU, memory, disk, │
-                                                  │   processes)         │
-                                                  └──────────────────────┘
-```
-
----
-
-## Getting Started
-
-### Prerequisites
-
-- [Node.js](https://nodejs.org/) 18+
-- [Rust](https://www.rust-lang.org/tools/install) (stable)
-- Platform-specific Tauri prerequisites — see [Tauri setup guide](https://v2.tauri.app/start/prerequisites/)
-
-### Install and run
-
-```bash
-# Clone the repository
-git clone https://github.com/Phomhado/sentinel.git
+```powershell
 cd sentinel
-
-# Install frontend dependencies
-npm install
-
-# Run in development mode
+npm ci
+npm test
+cargo test --locked --manifest-path src-tauri/Cargo.toml
 npm run tauri dev
 ```
 
-### Build for production
+Build the Windows installer:
 
-```bash
-npm run tauri build
+```powershell
+npm run tauri -- build --bundles nsis -- --locked
 ```
 
-The bundled installer will be available under `src-tauri/target/release/bundle/`.
+The setup executable is written to `sentinel/src-tauri/target/release/bundle/nsis/` relative to the repository root. On a clean Windows account, run the smoke test against that executable:
 
----
-
-## Project Structure
-
-```
-sentinel/
-├── src/                    # React frontend
-│   ├── components/         # Dashboard, ProcessList, ProgressBar
-│   └── styles/             # Component-scoped CSS
-├── src-tauri/              # Rust backend
-│   ├── src/lib.rs          # Tauri commands and shared state
-│   └── Cargo.toml          # Rust dependencies
-└── package.json
+```powershell
+.\scripts\test-installer.ps1 -Installer .\src-tauri\target\release\bundle\nsis\Sentinel_0.1.0_x64-setup.exe
 ```
 
----
+The smoke test checks installation and Windows app registration, opens the installed dashboard, waits for live CPU, memory and disk measurements, checks search, sorting, saved settings and termination of a disposable process, and verifies removal of the executable and registration. For manual validation, compare CPU over several samples with Task Manager, compare memory total and available memory with Windows, compare disk capacity and free space with the system volume's properties, and observe network rates during a download.
 
-## Roadmap
+## Architecture
 
-- Unit tests for Rust commands
-- Native confirmation dialogs (Tauri dialog plugin) replacing browser `confirm`
-- Process filtering and search
-- Sortable columns (by memory, name, PID)
-- Network usage tracking
-- Configurable update interval
+React sends one Tauri IPC request per refresh. The Rust monitor reuses sysinfo collectors for CPU, memory, disks, network interfaces and processes. The UI schedules the next poll after the current one finishes and retains the last successful snapshot if a poll fails. Process filtering and sorting run locally. Windows process termination checks the creation time using the same native process handle that receives the termination request.
 
----
+## Release
+
+The first public version is `0.1.0`. Update the version in `package.json`, `package-lock.json`, `src-tauri/Cargo.toml`, `src-tauri/Cargo.lock` and `src-tauri/tauri.conf.json` for each release. A matching Git tag such as `v0.1.0` triggers the Windows build, smoke test and GitHub release draft with the installer and checksum. Review the draft before publishing it.
 
 ## License
 
-MIT
+[MIT](LICENSE)
