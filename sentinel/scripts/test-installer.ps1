@@ -1,13 +1,17 @@
 param(
   [Parameter(Mandatory = $true)]
-  [string]$Installer
+  [string]$Installer,
+  [ValidateRange(0, 240)]
+  [int]$SoakMinutes = 0,
+  [string]$SoakReport = '',
+  [string]$Screenshot = '',
+  [switch]$Native
 )
 
 $ErrorActionPreference = 'Stop'
 $installerPath = (Resolve-Path -LiteralPath $Installer).Path
 $root = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall'
 $installPath = Join-Path ([IO.Path]::GetTempPath()) "Sentinel-smoke-$([Guid]::NewGuid().ToString('N'))"
-$app = $null
 
 function Get-SentinelEntry {
   Get-ItemProperty -Path "$root\*" -ErrorAction SilentlyContinue |
@@ -26,31 +30,9 @@ try {
   if (-not (Test-Path -LiteralPath $exe)) { throw "Installed executable missing at $exe." }
   if (-not (Get-SentinelEntry)) { throw 'Sentinel was not registered in Installed apps.' }
 
-  $listener = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, 0)
-  $listener.Start()
-  $port = ([Net.IPEndPoint]$listener.LocalEndpoint).Port
-  $listener.Stop()
-  $previousArgs = $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS
-  try {
-    $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = "--remote-debugging-port=$port"
-    $app = Start-Process -FilePath $exe -WorkingDirectory $installPath -PassThru
-  } finally {
-    $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = $previousArgs
-  }
-
-  node (Join-Path $PSScriptRoot 'test-installed-ui.mjs') $port
-  if ($LASTEXITCODE -ne 0) { throw 'Installed dashboard smoke test failed.' }
-  Write-Output 'Installed dashboard loaded, received live metrics, and accepted a process search.'
+  & (Join-Path $PSScriptRoot 'test-dashboard.ps1') -Executable $exe -SoakMinutes $SoakMinutes -SoakReport $SoakReport -Screenshot $Screenshot -Native:$Native
+  Write-Output 'Installed dashboard loaded and displayed live metrics.'
 } finally {
-  if ($app) {
-    $app.Refresh()
-    if (-not $app.HasExited) {
-      if (-not $app.CloseMainWindow() -or -not $app.WaitForExit(5000)) {
-        Stop-Process -Id $app.Id -Force
-        $app.WaitForExit()
-      }
-    }
-  }
   $uninstaller = Join-Path $installPath 'uninstall.exe'
   if (Test-Path -LiteralPath $uninstaller) {
     $remove = Start-Process -FilePath $uninstaller -ArgumentList '/S' -Wait -PassThru

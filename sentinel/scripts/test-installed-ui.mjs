@@ -1,9 +1,15 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
 import { once } from "node:events";
+import { writeFile } from "node:fs/promises";
 import { setTimeout as delay } from "node:timers/promises";
+import { monitorResources } from "./monitor-resources.mjs";
 
 const port = Number(process.argv[2]);
+const rootProcessId = Number(process.argv[3]);
+const soakMinutes = Number(process.argv[4]);
+const reportPath = process.argv[5];
+const screenshotPath = process.argv[6];
 assert(Number.isInteger(port) && port > 0 && port <= 65535);
 const endpoint = `http://127.0.0.1:${port}/json/list`;
 
@@ -30,29 +36,42 @@ const socket = new WebSocket(page.webSocketDebuggerUrl);
 await once(socket, "open", { signal: AbortSignal.timeout(5000) });
 let nextId = 0;
 
-async function evaluate(expression) {
+async function sendCommand(method, params) {
   const id = ++nextId;
-  const deadline = AbortSignal.timeout(2000);
   return new Promise((resolve, reject) => {
     function onMessage(event) {
       const message = JSON.parse(event.data);
       if (message.id !== id) return;
       socket.removeEventListener("message", onMessage);
-      const result = message.result;
-      if (message.error || result?.exceptionDetails) {
-        reject(new Error(JSON.stringify(message.error ?? result.exceptionDetails)));
+      clearTimeout(timeout);
+      if (message.error) {
+        reject(new Error(JSON.stringify(message.error)));
       } else {
-        resolve(result?.result?.value);
+        resolve(message.result);
       }
     }
 
     socket.addEventListener("message", onMessage);
-    deadline.addEventListener("abort", () => {
+    const timeout = setTimeout(() => {
       socket.removeEventListener("message", onMessage);
-      reject(deadline.reason);
-    }, { once: true });
-    socket.send(JSON.stringify({ id, method: "Runtime.evaluate", params: { expression, returnByValue: true } }));
+      reject(new Error(`${method} timed out`));
+    }, 5000);
+    socket.send(JSON.stringify({ id, method, params }));
   });
+}
+
+async function evaluate(expression) {
+  const response = await sendCommand("Runtime.evaluate", { expression, returnByValue: true });
+  if (response.exceptionDetails) throw new Error(JSON.stringify(response.exceptionDetails));
+  return response.result.value;
+}
+
+function searchFor(query) {
+  return evaluate(`(() => {
+    const search = document.querySelector("input[type=search]");
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(search, ${JSON.stringify(query)});
+    search.dispatchEvent(new Event("input", { bubbles: true }));
+  })()`);
 }
 
 try {
@@ -76,6 +95,12 @@ try {
   console.log(`Sentinel / Windows usage: CPU ${metrics.CPU.toFixed(1)}% / ${windows.cpu}%; memory ${metrics.Memory.toFixed(1)}% / ${windows.memory.toFixed(1)}%; disk ${metrics["System disk"].toFixed(1)}% / ${windows.disk.toFixed(1)}%.`);
   const network = await evaluate(`document.querySelector(".network-rates").textContent`);
   console.log("Network panel:", network);
+  if (screenshotPath) {
+    await searchFor("svchost");
+    await until(() => evaluate(`document.querySelector("tbody tr td")?.textContent.toLowerCase() === "svchost.exe"`), 5000);
+    const { data } = await sendCommand("Page.captureScreenshot", { format: "png" });
+    await writeFile(screenshotPath, Buffer.from(data, "base64"));
+  }
   await evaluate(`(() => {
     const search = document.querySelector("input[type=search]");
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(search, "sentinel");
@@ -110,6 +135,10 @@ try {
     await evaluate(`(${row}).querySelector("button").click()`);
     await until(() => evaluate(`document.querySelector("dialog").open
       && document.querySelector("dialog").textContent.includes("PID ${child.pid}")`), 5000);
+    if (screenshotPath) {
+      const { data } = await sendCommand("Page.captureScreenshot", { format: "png" });
+      await writeFile(screenshotPath.replace(/\.png$/i, "-termination.png"), Buffer.from(data, "base64"));
+    }
     await evaluate(`document.querySelector("dialog .terminate-button").click()`);
     await until(() => child.exitCode !== null, 5000);
     assert.equal(child.exitCode, 1);
@@ -123,6 +152,10 @@ try {
     })()`);
   }
   console.log("Process search, PID sorting, refresh settings, and ending an owned process passed.");
+  if (soakMinutes > 0) {
+    await searchFor("");
+    await monitorResources(rootProcessId, soakMinutes, reportPath, evaluate);
+  }
 } finally {
   socket.close();
 }

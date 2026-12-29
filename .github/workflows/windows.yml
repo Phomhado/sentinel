@@ -53,7 +53,7 @@ jobs:
         run: |
           $installers = @(Get-ChildItem src-tauri/target/release/bundle/nsis/*-setup.exe)
           if ($installers.Count -ne 1) { throw 'Expected one NSIS installer.' }
-          ./scripts/test-installer.ps1 -Installer $installers[0].FullName
+          ./scripts/test-installer.ps1 -Installer $installers[0].FullName -Native
           $hash = (Get-FileHash -LiteralPath $installers[0].FullName -Algorithm SHA256).Hash.ToLowerInvariant()
           "$hash  $($installers[0].Name)" | Set-Content -Encoding ascii "$($installers[0].FullName).sha256"
       - uses: actions/upload-artifact@v6

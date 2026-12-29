@@ -3,6 +3,9 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 use sysinfo::{Disks, Networks, ProcessRefreshKind, ProcessesToUpdate, System};
 
+#[cfg(all(test, windows))]
+mod cpu_validation;
+
 const DISK_REFRESH_INTERVAL: Duration = Duration::from_secs(5);
 
 #[derive(Serialize)]

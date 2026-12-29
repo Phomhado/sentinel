@@ -1,9 +1,11 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "Capability for the main window",
+  "description": "System monitoring and process actions in the main window",
   "windows": ["main"],
   "permissions": [
-    "core:default"
+    "allow-sample",
+    "allow-identify-process",
+    "allow-terminate-process"
   ]
 }

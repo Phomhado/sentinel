@@ -2,13 +2,17 @@
 
 Sentinel is a desktop system monitor for Windows 10 and 11, x64. It shows CPU, memory, free space on the Windows system volume, network activity and running processes.
 
+![Sentinel dashboard with CPU, memory, disk and network cards and a searchable process list](docs/sentinel-dashboard.png)
+
 ## Install on Windows
 
 1. Open [GitHub Releases](https://github.com/Phomhado/sentinel/releases) and download the Windows x64 file ending in `-setup.exe`.
 2. Run the installer and open **Sentinel** from the Start menu. The installer uses the current Windows account. If needed, it downloads Microsoft's WebView2 runtime.
 3. To remove Sentinel, open **Settings → Apps → Installed apps**, select **Sentinel**, and choose **Uninstall**.
 
-End users only need Windows and the installer. Releases include a `.sha256` file alongside the executable. PowerShell can calculate the downloaded file's checksum with `Get-FileHash .\Sentinel_0.1.0_x64-setup.exe`. Unsigned builds may trigger Windows SmartScreen. The build workflow currently has no signing certificate configured.
+End users only need Windows and the installer. Download the accompanying `.sha256` file. Compare its hash with the output of `Get-FileHash .\Sentinel_0.1.0_x64-setup.exe -Algorithm SHA256` before running the installer.
+
+The installer is unsigned and Windows SmartScreen may display a warning. See the [Windows validation report](docs/windows-validation.md) for test results, clean Windows installation status and known limits.
 
 ## Using Sentinel
 
@@ -18,6 +22,8 @@ End users only need Windows and the installer. Releases include a `.sha256` file
 - **Network** totals receive and transmit bytes per second across the interfaces returned by sysinfo. It needs two samples. Windows may exclude disconnected or software interfaces from those counters.
 - **Processes** supports a case-insensitive name or PID search and sortable columns. **End** force-closes the selected process after confirmation. Windows can deny access to protected processes. Sentinel also blocks termination of its own main process.
 - **Refresh interval** offers 1, 2, 5 and 10 seconds, defaults to 2 seconds and is saved for the current user.
+
+![Confirmation dialog for ending a disposable ping process](docs/sentinel-termination.png)
 
 ## Build and test
 
